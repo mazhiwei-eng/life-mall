@@ -1,0 +1,61 @@
+env: prod
+
+http:
+  host: 0.0.0.0
+  port: 8082
+
+data:
+  db:
+    life_mall:
+      driver: mysql
+      dsn: "${MYSQL_DSN}"
+  redis:
+    addr: "${REDIS_ADDR}"
+    password: "${REDIS_PASSWORD}"
+    db: 0
+    read_timeout: 0.5s
+    write_timeout: 0.5s
+  rabbitmq:
+    url: "${RABBITMQ_URL}"
+
+storage:
+  driver: "oss"
+  local:
+    dir: "./storage/imgs"
+    url_prefix: "/imgs"
+  oss:
+    endpoint: "${OSS_ENDPOINT}"
+    bucket: "${OSS_BUCKET}"
+    access_key_id: "${OSS_ACCESS_KEY_ID}"
+    access_key_secret: "${OSS_ACCESS_KEY_SECRET}"
+    base_url: "${OSS_BASE_URL}"
+    prefix: "life-mall"
+
+auth:
+  jwt:
+    secret: "${JWT_SECRET}"
+    issuer: "lifemall"
+    audience: "lifemall-web"
+    access_ttl: "30m"
+    refresh_ttl: "168h"
+    cookie_secure: true
+  sms:
+    enabled: false
+  demo:
+    enabled: true
+    guest_hourly_limit_per_ip: 10
+
+security:
+  admin_api_key: "${ADMIN_API_KEY}"
+  cors_allowed_origins:
+    - "https://your-domain.com"
+
+log:
+  log_level: info
+  mode: both
+  encoding: json
+  log_file_name: "./storage/logs/server.log"
+  max_backups: 30
+  max_age: 7
+  max_size: 1024
+  compress: true

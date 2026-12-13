@@ -1,0 +1,34 @@
+/* ===== LifeMall 设计变量（品牌色 / 圆角 / 阴影 / 版心） ===== */
+:root {
+  /* 品牌主色 */
+  --lm-brand: #ff6633;
+  --lm-brand-hover: #e85525;
+  --lm-brand-light: #fff3ee;
+  --lm-brand-dark: #d94e1f;
+
+  /* 中性色 */
+  --lm-canvas: #f7f8fa;
+  --lm-card-bg: #ffffff;
+  --lm-border: #efefef;
+  --lm-text-primary: #1f2329;
+  --lm-text-secondary: #646a73;
+  --lm-text-muted: #8f959e;
+
+  /* 圆角与阴影 */
+  --lm-radius-card: 12px;
+  --lm-radius-control: 8px;
+  --lm-radius-pill: 999px;
+  --lm-shadow-card: 0 8px 24px rgba(0, 0, 0, 0.06);
+  --lm-shadow-hover: 0 12px 32px rgba(0, 0, 0, 0.1);
+
+  /* 版心与栅格 */
+  --lm-page-max-width: 1280px;
+  --lm-page-padding: 24px;
+  --lm-navbar-height: 64px;
+
+  /* 状态色 */
+  --lm-success: #22c55e;
+  --lm-warning: #f59e0b;
+  --lm-danger: #ef4444;
+  --lm-info: #6b7280;
+}

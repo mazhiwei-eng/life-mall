@@ -1,0 +1,64 @@
+env: prod
+
+http:
+  host: 0.0.0.0
+  port: 8081
+
+# 所有敏感配置均通过容器环境变量注入（pkg/config 已开启 AutomaticEnv + os.ExpandEnv）
+data:
+  db:
+    life_mall:
+      driver: mysql
+      dsn: "${MYSQL_DSN}" # 例如 root:StrongPass@tcp(mysql:3306)/life_mall?charset=utf8mb4&parseTime=True&loc=Local
+  redis:
+    addr: "${REDIS_ADDR}" # 例如 redis:6379
+    password: "${REDIS_PASSWORD}"
+    db: 0
+    read_timeout: 0.5s
+    write_timeout: 0.5s
+  rabbitmq:
+    url: "${RABBITMQ_URL}" # 例如 amqp://lifemall:StrongMQPass@rabbitmq:5672/
+
+storage:
+  # 默认走本地磁盘（无需 OSS，图片写入容器卷 backend_imgs，由 Nginx 兜底反代 /imgs/ 到后端）
+  # 后续接入阿里云 OSS 时：把这里改为 oss，或在 .env.prod 中设置 STORAGE_DRIVER=oss 即可，无需改代码
+  driver: "local" # local | oss
+  local:
+    dir: "/app/storage/imgs"
+    url_prefix: "/imgs"
+  oss:
+    endpoint: "${OSS_ENDPOINT}"           # 如 oss-cn-hangzhou.aliyuncs.com
+    bucket: "${OSS_BUCKET}"
+    access_key_id: "${OSS_ACCESS_KEY_ID}"
+    access_key_secret: "${OSS_ACCESS_KEY_SECRET}"
+    base_url: "${OSS_BASE_URL}"           # 可选 CDN 域名，如 https://img.example.com
+    prefix: "life-mall"
+
+auth:
+  jwt:
+    secret: "${JWT_SECRET}"
+    issuer: "lifemall"
+    audience: "lifemall-web"
+    access_ttl: "30m"
+    refresh_ttl: "168h"
+    cookie_secure: true # 仅 HTTP 演示需显式设置 JWT_COOKIE_SECURE=false
+  sms:
+    enabled: false
+  demo:
+    enabled: true
+    guest_hourly_limit_per_ip: 10
+
+security:
+  admin_api_key: "${ADMIN_API_KEY}"
+  cors_allowed_origins:
+    - "https://your-domain.com" # 生产建议走同源 Nginx 反代；也可用 CORS_ALLOWED_ORIGINS 环境变量覆盖
+
+log:
+  log_level: info
+  mode: both
+  encoding: json
+  log_file_name: "./storage/logs/server.log"
+  max_backups: 30
+  max_age: 7
+  max_size: 1024
+  compress: true

@@ -1,0 +1,79 @@
+env: local
+
+http:
+  host: 0.0.0.0
+  port: 8081
+
+data:
+  db:
+    life_mall:
+      driver: mysql
+      # 本地开发默认连接（可用环境变量 MYSQL_DSN 覆盖），生产环境配置见 config/prod.yml
+      dsn: "root:123@tcp(127.0.0.1:13306)/life_mall?charset=utf8mb4&parseTime=True&loc=Local"
+  redis:
+    addr: 127.0.0.1:6379
+    password: "123321"
+    db: 0
+    read_timeout: 0.2s
+    write_timeout: 0.2s
+  redis2:
+    addr: 127.0.0.1:6380
+    password: ""
+    db: 0
+    read_timeout: 0.2s
+    write_timeout: 0.2s
+  redis3:
+    addr: 127.0.0.1:6381
+    password: ""
+    db: 0
+    read_timeout: 0.2s
+    write_timeout: 0.2s
+  rabbitmq:
+    url: "amqp://guest:guest@127.0.0.1:5673/"
+
+# 图片对象存储：本地开发默认走 local（写入 web/imgs，返回 /imgs/... 路径）
+# 要联调 OSS 时把 driver 改成 oss 并设置 OSS_* 环境变量
+storage:
+  driver: local   # local | oss
+  local:
+    dir: "./web/imgs"
+    url_prefix: "/imgs"
+  oss:
+    endpoint: "${OSS_ENDPOINT}"
+    bucket: "${OSS_BUCKET}"
+    access_key_id: "${OSS_ACCESS_KEY_ID}"
+    access_key_secret: "${OSS_ACCESS_KEY_SECRET}"
+    base_url: "${OSS_BASE_URL}"
+    prefix: "life-mall"
+
+auth:
+  jwt:
+    secret: "${JWT_SECRET}" # 必填，至少 32 字节；不要提交真实密钥
+    issuer: "lifemall"
+    audience: "lifemall-web"
+    access_ttl: "30m" # 固定有效期，不再滑动续期
+    refresh_ttl: "168h" # 一次登录最长 7 天，刷新不延长此期限
+    cookie_secure: false # 本地 HTTP；生产 HTTPS 应为 true
+  sms:
+    enabled: false            # 未接入短信网关
+  demo:
+    enabled: true             # 访客体验登录总开关
+    guest_hourly_limit_per_ip: 10
+
+security:
+  admin_api_key: "${ADMIN_API_KEY}"   # 本地联调可设置环境变量 ADMIN_API_KEY 后携带 X-Admin-Key
+  cors_allowed_origins:
+    - "http://localhost:5173"
+    - "http://127.0.0.1:5173"
+    - "http://localhost:4173"
+    - "http://127.0.0.1:4173"
+
+log:
+  log_level: debug
+  mode: both               #  file or console or both
+  encoding: console           # json or console
+  log_file_name: "./storage/logs/server.log"
+  max_backups: 30
+  max_age: 7
+  max_size: 1024
+  compress: true

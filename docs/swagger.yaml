@@ -1,0 +1,977 @@
+definitions:
+  model.Blog:
+    properties:
+      collected:
+        description: 收藏数量
+        type: integer
+      comments:
+        description: 评论数量
+        type: integer
+      content:
+        description: 探店的文字描述
+        type: string
+      createTime:
+        description: 创建时间
+        type: string
+      icon:
+        type: string
+      id:
+        description: 主键
+        type: integer
+      images:
+        description: 探店的照片，最多9张，多张以","隔开
+        type: string
+      isCollect:
+        type: boolean
+      isLike:
+        type: boolean
+      liked:
+        description: 点赞数量
+        type: integer
+      name:
+        type: string
+      shopId:
+        description: 商户id
+        type: integer
+      title:
+        description: 标题
+        type: string
+      userId:
+        description: 用户id
+        type: integer
+    type: object
+  model.Shop:
+    properties:
+      address:
+        description: 地址
+        type: string
+      area:
+        description: 商圈，例如陆家嘴
+        type: string
+      avgPrice:
+        description: 均价，取整数
+        type: integer
+      comments:
+        description: 评论数量
+        type: integer
+      distance:
+        type: number
+      id:
+        description: 主键
+        type: integer
+      images:
+        description: 商铺图片，多个图片以','隔开
+        type: string
+      name:
+        description: 商铺名称
+        type: string
+      openHours:
+        description: 营业时间，例如 10:00-22:00
+        type: string
+      score:
+        description: 评分，1~5分，乘10保存，避免小数
+        type: integer
+      sold:
+        description: 销量
+        type: integer
+      typeId:
+        description: 商铺类型的id
+        type: integer
+      x:
+        description: 经度
+        type: number
+      "y":
+        description: 维度
+        type: number
+    type: object
+  model.User:
+    properties:
+      icon:
+        description: 人物头像
+        type: string
+      id:
+        description: 主键
+        type: integer
+      nickName:
+        description: 昵称，默认是用户id
+        type: string
+      password:
+        description: 密码，加密存储
+        type: string
+      phone:
+        description: 手机号码
+        type: string
+    type: object
+  model.Voucher:
+    properties:
+      actualValue:
+        description: 抵扣金额，单位是分。例如200代表2元
+        type: integer
+      beginTime:
+        type: string
+      endTime:
+        type: string
+      id:
+        description: 主键
+        type: integer
+      payValue:
+        description: 支付金额，单位是分。例如200代表2元
+        type: integer
+      rules:
+        description: 使用规则
+        type: string
+      shopId:
+        description: 商铺id
+        type: integer
+      status:
+        description: 1,上架; 2,下架; 3,过期
+        type: integer
+      stock:
+        type: integer
+      subTitle:
+        description: 副标题
+        type: string
+      title:
+        description: 代金券标题
+        type: string
+      type:
+        description: 0,普通券；1,秒杀券
+        type: integer
+    type: object
+  v1.AddSeckillVoucherResp:
+    properties:
+      data:
+        $ref: '#/definitions/v1.AddSeckillVoucherRespData'
+      errorMsg:
+        type: string
+      success:
+        type: boolean
+      total:
+        type: integer
+    type: object
+  v1.AddSeckillVoucherRespData:
+    properties:
+      id:
+        type: integer
+    type: object
+  v1.AddVoucherResp:
+    properties:
+      data:
+        $ref: '#/definitions/v1.AddVoucherRespData'
+      errorMsg:
+        type: string
+      success:
+        type: boolean
+      total:
+        type: integer
+    type: object
+  v1.AddVoucherRespData:
+    properties:
+      id:
+        type: integer
+    type: object
+  v1.DemoLoginReq:
+    properties:
+      accountKey:
+        example: keke
+        type: string
+      mode:
+        example: guest
+        type: string
+    type: object
+  v1.FollowCommonsResp:
+    properties:
+      data:
+        items:
+          $ref: '#/definitions/v1.SimpleUser'
+        type: array
+      errorMsg:
+        type: string
+      success:
+        type: boolean
+      total:
+        type: integer
+    type: object
+  v1.IsFollowResp:
+    properties:
+      data:
+        type: boolean
+      errorMsg:
+        type: string
+      success:
+        type: boolean
+      total:
+        type: integer
+    type: object
+  v1.LoginReq:
+    properties:
+      code:
+        example: "123456"
+        type: string
+      password:
+        example: ""
+        type: string
+      phone:
+        example: "13456789001"
+        type: string
+    required:
+    - phone
+    type: object
+  v1.LoginResp:
+    properties:
+      data:
+        $ref: '#/definitions/v1.LoginRespData'
+      errorMsg:
+        type: string
+      success:
+        type: boolean
+      total:
+        type: integer
+    type: object
+  v1.LoginRespData:
+    properties:
+      isDemo:
+        type: boolean
+      token:
+        type: string
+      user:
+        $ref: '#/definitions/v1.SimpleUser'
+    type: object
+  v1.MeResp:
+    properties:
+      data:
+        $ref: '#/definitions/v1.SimpleUser'
+      errorMsg:
+        type: string
+      success:
+        type: boolean
+      total:
+        type: integer
+    type: object
+  v1.QueryBlogByIDResp:
+    properties:
+      data:
+        $ref: '#/definitions/model.Blog'
+      errorMsg:
+        type: string
+      success:
+        type: boolean
+      total:
+        type: integer
+    type: object
+  v1.QueryBlogByUserIDResp:
+    properties:
+      data:
+        items:
+          $ref: '#/definitions/model.Blog'
+        type: array
+      errorMsg:
+        type: string
+      success:
+        type: boolean
+      total:
+        type: integer
+    type: object
+  v1.QueryHotBlogResp:
+    properties:
+      data:
+        items:
+          $ref: '#/definitions/model.Blog'
+        type: array
+      errorMsg:
+        type: string
+      success:
+        type: boolean
+      total:
+        type: integer
+    type: object
+  v1.QueryMyBlogResp:
+    properties:
+      data:
+        items:
+          $ref: '#/definitions/model.Blog'
+        type: array
+      errorMsg:
+        type: string
+      success:
+        type: boolean
+      total:
+        type: integer
+    type: object
+  v1.QueryShopByIDResp:
+    properties:
+      data:
+        $ref: '#/definitions/model.Shop'
+      errorMsg:
+        type: string
+      success:
+        type: boolean
+      total:
+        type: integer
+    type: object
+  v1.QueryTypeListResp:
+    properties:
+      data:
+        items:
+          $ref: '#/definitions/model.User'
+        type: array
+      errorMsg:
+        type: string
+      success:
+        type: boolean
+      total:
+        type: integer
+    type: object
+  v1.QueryVoucherOfShopResp:
+    properties:
+      data:
+        items:
+          $ref: '#/definitions/model.Voucher'
+        type: array
+      errorMsg:
+        type: string
+      success:
+        type: boolean
+      total:
+        type: integer
+    type: object
+  v1.Response:
+    properties:
+      data: {}
+      errorMsg:
+        type: string
+      success:
+        type: boolean
+      total:
+        type: integer
+    type: object
+  v1.SimpleUser:
+    properties:
+      icon:
+        type: string
+      id:
+        type: integer
+      nickName:
+        type: string
+    type: object
+host: localhost:8080
+info:
+  contact: {}
+  description: LifeMall 生活商城后端服务（基于 Go 语言的高并发本地生活与秒杀平台）
+  license:
+    name: MIT
+    url: https://opensource.org/licenses/MIT
+  title: LifeMall API
+  version: 1.0.0
+paths:
+  /api/shop:
+    put:
+      consumes:
+      - application/json
+      parameters:
+      - description: 商铺数据
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/model.Shop'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/v1.Response'
+      summary: 更新商铺信息
+      tags:
+      - shop
+  /blog/:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: 博文信息
+        in: body
+        name: blog
+        required: true
+        schema:
+          $ref: '#/definitions/model.Blog'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/v1.Response'
+      summary: 保存博文
+      tags:
+      - shop
+  /blog/{id}:
+    get:
+      consumes:
+      - application/json
+      parameters:
+      - description: 博文 FollowUserId
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/v1.QueryBlogByIDResp'
+      summary: 根据 FollowUserId 查询博文
+      tags:
+      - shop
+  /blog/collect/{id}:
+    put:
+      parameters:
+      - description: 博文 ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/v1.Response'
+      summary: 收藏/取消收藏博文
+      tags:
+      - blog
+  /blog/hot:
+    get:
+      consumes:
+      - application/json
+      parameters:
+      - description: 当前页码
+        in: query
+        name: current
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/v1.QueryHotBlogResp'
+      summary: 查询热门博文
+      tags:
+      - shop
+  /blog/like/{id}:
+    put:
+      consumes:
+      - application/json
+      parameters:
+      - description: 博文 FollowUserId
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/v1.Response'
+      summary: 点赞博文
+      tags:
+      - shop
+  /blog/likes/{id}:
+    get:
+      consumes:
+      - application/json
+      parameters:
+      - description: 博文 FollowUserId
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/v1.QueryBlogByIDResp'
+      summary: 根据博文的点赞信息
+      tags:
+      - shop
+  /blog/of/follow:
+    get:
+      consumes:
+      - application/json
+      parameters:
+      - description: 上一次查询的最小时间戳
+        in: query
+        name: lastID
+        required: true
+        type: integer
+      - description: 偏移量
+        in: query
+        name: offset
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/v1.QueryBlogByUserIDResp'
+      summary: 查询关注里的 Blog
+      tags:
+      - shop
+  /blog/of/me:
+    get:
+      consumes:
+      - application/json
+      parameters:
+      - description: 当前页码
+        in: query
+        name: current
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/v1.QueryMyBlogResp'
+      summary: 查询我的博文
+      tags:
+      - shop
+  /blog/of/shop:
+    get:
+      description: 公开可读；若请求携带有效 Token，会补充当前用户的点赞/收藏状态
+      parameters:
+      - description: 商户 ID
+        in: query
+        name: shopId
+        required: true
+        type: integer
+      - description: 页码，默认 1
+        in: query
+        name: current
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/v1.QueryBlogByUserIDResp'
+      summary: 查询商户关联的探店笔记列表
+      tags:
+      - blog
+  /blog/of/user:
+    get:
+      consumes:
+      - application/json
+      parameters:
+      - description: userID
+        in: query
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/v1.QueryBlogByUserIDResp'
+      summary: 根据 userID 查询博文
+      tags:
+      - shop
+  /follow/{id}/{isFollow}:
+    put:
+      consumes:
+      - application/json
+      parameters:
+      - description: 点赞目标的用户ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: 是否点赞
+        in: path
+        name: isFollow
+        required: true
+        type: boolean
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/v1.Response'
+      summary: 点赞
+      tags:
+      - shop
+  /follow/common/{id}:
+    get:
+      consumes:
+      - application/json
+      parameters:
+      - description: ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/v1.FollowCommonsResp'
+      summary: 查询是否点赞
+      tags:
+      - shop
+  /follow/or/not/{id}:
+    get:
+      consumes:
+      - application/json
+      parameters:
+      - description: 点赞目标的用户ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/v1.IsFollowResp'
+      summary: 查询是否点赞
+      tags:
+      - shop
+  /shop-type/list:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/v1.QueryTypeListResp'
+      summary: 获取商品类别列表
+      tags:
+      - shop-type
+  /shop/{id}:
+    get:
+      parameters:
+      - description: 商铺 id
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/v1.QueryShopByIDResp'
+      summary: 根据 id 查询商铺信息
+      tags:
+      - shop
+  /shop/of/type:
+    get:
+      consumes:
+      - application/json
+      parameters:
+      - description: 商铺类型 ID
+        in: query
+        name: typeId
+        required: true
+        type: integer
+      - description: 页码，默认 1
+        in: query
+        name: current
+        type: integer
+      - description: 排序方式：distance（默认，需传 x/y）、comments（人气降序）、score（评分降序）
+        in: query
+        name: sortBy
+        type: string
+      - description: 经度，例如 120.149993
+        in: query
+        name: x
+        type: number
+      - description: 纬度，例如 30.334229
+        in: query
+        name: "y"
+        type: number
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/v1.Response'
+      summary: 根据商铺类型分页查询商铺信息（支持距离/人气/评分排序）
+      tags:
+      - shop
+  /user/{id}:
+    get:
+      parameters:
+      - description: 用户ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/v1.MeResp'
+      security:
+      - Bearer: []
+      summary: 根据用户ID查询用户简要信息
+      tags:
+      - user
+  /user/code:
+    post:
+      parameters:
+      - description: 手机号
+        in: query
+        name: phone
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/v1.Response'
+      summary: 发送短信验证码并保存验证码
+      tags:
+      - user
+  /user/demo-login:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: 体验登录请求体
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/v1.DemoLoginReq'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/v1.LoginResp'
+      summary: 访客体验登录（一键生成体验账号 / 预置达人账号）
+      tags:
+      - user
+  /user/login:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: 登录请求体
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/v1.LoginReq'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/v1.LoginResp'
+      summary: 实现登录功能
+      tags:
+      - user
+  /user/me:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/v1.MeResp'
+      security:
+      - Bearer: []
+      summary: 获取当前登录的用户并返回
+      tags:
+      - user
+  /user/refresh:
+    post:
+      parameters:
+      - description: XMLHttpRequest
+        in: header
+        name: X-Requested-With
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/v1.LoginResp'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/v1.Response'
+      summary: 使用 HttpOnly Cookie 刷新访问令牌并轮换刷新凭证
+      tags:
+      - user
+  /user/sign:
+    post:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/v1.Response'
+      security:
+      - Bearer: []
+      summary: 签到
+      tags:
+      - user
+  /user/sign/count:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/v1.Response'
+      security:
+      - Bearer: []
+      summary: 签到统计
+      tags:
+      - user
+  /voucher:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: 优惠券信息
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/model.Voucher'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/v1.AddVoucherResp'
+      summary: 新增普通券
+      tags:
+      - voucher
+  /voucher-order/of/me:
+    get:
+      parameters:
+      - description: 页码，默认 1
+        in: query
+        name: current
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/v1.Response'
+      security:
+      - Bearer: []
+      summary: 查询我的优惠券订单列表
+      tags:
+      - voucher-order
+  /voucher-order/seckill/{id}:
+    post:
+      description: 返回 64 位订单 ID 字符串（避免 JS Number 精度丢失）
+      parameters:
+      - description: 秒杀券 ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/v1.Response'
+      security:
+      - Bearer: []
+      summary: 秒杀下单
+      tags:
+      - voucher-order
+  /voucher/list/{shopId}:
+    get:
+      consumes:
+      - application/json
+      parameters:
+      - description: 商铺 id
+        in: path
+        name: shopId
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/v1.QueryVoucherOfShopResp'
+      summary: 查询店铺的优惠券列表
+      tags:
+      - voucher
+  /voucher/seckill:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: 优惠券信息，包含秒杀信息
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/model.Voucher'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/v1.AddSeckillVoucherResp'
+      summary: 新增秒杀券
+      tags:
+      - voucher
+securityDefinitions:
+  Bearer:
+    in: header
+    name: Authorization
+    type: apiKey
+swagger: "2.0"

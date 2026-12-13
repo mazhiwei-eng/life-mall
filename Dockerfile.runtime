@@ -1,0 +1,22 @@
+# ===== LifeMall 后端「免编译」运行镜像 =====
+# 适用：本地已用 GOOS=linux GOARCH=amd64 交叉编译好 deploy/artifacts/server
+# 优点：服务器上不需要拉 golang 镜像、不需要编译，1-2 分钟起服务；适合免费试用的低配实例
+# 用法：deploy.sh 检测到 deploy/artifacts/server 存在时会自动使用本文件
+FROM alpine:3.20
+
+WORKDIR /app
+
+RUN apk add --no-cache ca-certificates tzdata \
+    && ln -sf /usr/share/zoneinfo/Asia/Shanghai /etc/localtime \
+    && echo "Asia/Shanghai" > /etc/timezone
+
+ENV TZ=Asia/Shanghai \
+    APP_CONF=/app/config/prod.yml
+
+COPY deploy/artifacts/server /app/server
+COPY config/prod.yml /app/config/prod.yml
+RUN chmod +x /app/server && mkdir -p /app/storage/logs /app/storage/imgs
+
+EXPOSE 8081
+
+ENTRYPOINT ["/app/server", "-conf", "/app/config/prod.yml"]

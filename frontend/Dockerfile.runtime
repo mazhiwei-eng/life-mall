@@ -1,0 +1,9 @@
+# ===== LifeMall 前端「免编译」运行镜像 =====
+# 适用：本地已 pnpm build 生成 frontend/dist
+# 优点：服务器上不需要拉 node 镜像、不需要 pnpm install，构建仅需几秒
+# 用法：deploy.sh 检测到 frontend/dist 存在时会自动使用本文件
+FROM nginx:1.27-alpine
+
+COPY dist /usr/share/nginx/html/dist
+
+EXPOSE 80

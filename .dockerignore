@@ -1,0 +1,15 @@
+# 构建上下文排除项，避免把 .git / node_modules / 超大二进制打进镜像
+# 注意：docs/ 是后端 Swagger 生成的 Go 包（life-mall/docs），构建依赖它，不能排除。
+.git
+.gitignore
+.idea
+.vscode
+tmp
+bin
+storage/logs
+storage/images
+server.exe
+*.docx
+*.log
+frontend/node_modules
+frontend/dist

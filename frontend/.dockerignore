@@ -1,0 +1,5 @@
+node_modules
+.pnpm-store
+*.log
+.env.local
+# 注意：不要排除 dist —— Dockerfile.runtime（免编译通道）需要把 dist 打进镜像

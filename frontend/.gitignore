@@ -1,0 +1,10 @@
+node_modules
+dist
+dist-ssr
+*.local
+.DS_Store
+*.log
+src/auto-imports.d.ts
+src/components.d.ts
+.env.local
+.env.*.local

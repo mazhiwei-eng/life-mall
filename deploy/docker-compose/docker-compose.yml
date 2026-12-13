@@ -1,0 +1,54 @@
+services:
+  mysql:
+    image: mariadb
+    hostname: mysql
+    container_name: mysql
+    ports:
+      - "13306:3306"
+    environment:
+      - MYSQL_ROOT_PASSWORD=123
+      - MYSQL_DATABASE=life_mall
+    volumes:
+      - ./life_mall.sql:/docker-entrypoint-initdb.d/init.sql
+
+  redis:
+    image: redis:alpine
+    hostname: redis
+    container_name: redis
+    ports:
+      - "6379:6379"
+    command: [ "redis-server", "--requirepass 123321" ]
+
+  rabbitmq:
+    image: rabbitmq:3.13-management-alpine
+    hostname: rabbitmq
+    container_name: life-mall-rabbitmq
+    ports:
+      - "5673:5672"
+      - "25672:15672"
+
+#  redis2:
+#    image: redis:alpine
+#    hostname: redis2
+#    container_name: redis2
+#    ports:
+#      - "6380:6379"
+#
+#  redis3:
+#    image: redis:alpine
+#    hostname: redis3
+#    container_name: redis3
+#    ports:
+#      - "6381:6379"
+
+  nginx:
+    image: nginx:alpine
+    container_name: nginx
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./nginx.conf:/etc/nginx/nginx.conf:ro
+      - ../../web:/usr/share/nginx/html/life-mall
+    depends_on:
+      - redis
+      - mysql

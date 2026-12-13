@@ -1,0 +1,161 @@
+# ============================================================
+# LifeMall 生产编排（Docker Compose）
+# 启动方式（在 deploy/docker-compose 目录）：
+#   cp .env.prod.example .env.prod   # 按需填写密码 / OSS / 管理员密钥
+#   docker compose -f docker-compose.prod.yml --env-file .env.prod up -d --build
+#
+# 安全要求：
+#   1. 仅 nginx 对外暴露 80/443，mysql/redis/rabbitmq/backend 均不映射宿主机端口；
+#   2. 所有密码与云厂商密钥只从 .env.prod 注入，禁止写死在本文件；
+#   3. mysql/redis/rabbitmq 使用命名卷持久化数据，Redis 开启 AOF。
+# ============================================================
+
+services:
+  mysql:
+    image: mysql:8.0
+    container_name: lifemall-mysql
+    restart: always
+    environment:
+      MYSQL_ROOT_PASSWORD: "${MYSQL_ROOT_PASSWORD}"
+      MYSQL_DATABASE: life_mall
+      TZ: Asia/Shanghai
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_general_ci
+      - --default-time-zone=+08:00
+    volumes:
+      - mysql_data:/var/lib/mysql
+      - ./life_mall.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -u root -p$$MYSQL_ROOT_PASSWORD || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    networks:
+      - lifemall-net
+
+  redis:
+    image: redis:7-alpine
+    container_name: lifemall-redis
+    restart: always
+    environment:
+      # 健康检查需要在容器内读取该变量，必须显式注入
+      REDIS_PASSWORD: "${REDIS_PASSWORD}"
+    command:
+      - redis-server
+      - --appendonly
+      - "yes"
+      - --requirepass
+      - "${REDIS_PASSWORD}"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a $$REDIS_PASSWORD ping | grep -q PONG"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks:
+      - lifemall-net
+
+  rabbitmq:
+    image: rabbitmq:3.13-management-alpine
+    container_name: lifemall-rabbitmq
+    restart: always
+    environment:
+      RABBITMQ_DEFAULT_USER: "${RABBITMQ_DEFAULT_USER:-lifemall}"
+      RABBITMQ_DEFAULT_PASS: "${RABBITMQ_DEFAULT_PASS}"
+      TZ: Asia/Shanghai
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 30s
+    networks:
+      - lifemall-net
+
+  backend:
+    build:
+      context: ../..
+      # Dockerfile = 服务器上全量编译；Dockerfile.runtime = 使用本地预编译产物（deploy.sh 自动选择）
+      dockerfile: ${BACKEND_DOCKERFILE:-Dockerfile}
+    image: lifemall-backend:prod
+    container_name: lifemall-backend
+    restart: always
+    environment:
+      APP_CONF: /app/config/prod.yml
+      JWT_SECRET: "${JWT_SECRET:?请在 .env.prod 设置至少32字节的随机 JWT_SECRET}"
+      JWT_ACCESS_TTL: "${JWT_ACCESS_TTL:-30m}"
+      JWT_REFRESH_TTL: "${JWT_REFRESH_TTL:-168h}"
+      JWT_COOKIE_SECURE: "${JWT_COOKIE_SECURE:-true}"
+      APP_ENV: prod
+      TZ: Asia/Shanghai
+      MYSQL_DSN: "root:${MYSQL_ROOT_PASSWORD}@tcp(mysql:3306)/life_mall?charset=utf8mb4&parseTime=True&loc=Local"
+      REDIS_ADDR: "redis:6379"
+      REDIS_PASSWORD: "${REDIS_PASSWORD}"
+      RABBITMQ_URL: "amqp://${RABBITMQ_DEFAULT_USER:-lifemall}:${RABBITMQ_DEFAULT_PASS}@rabbitmq:5672/"
+      # 图片存储驱动：local（服务器本地卷）| oss（阿里云 OSS）
+      STORAGE_DRIVER: "${STORAGE_DRIVER:-local}"
+      # 阿里云 OSS（STORAGE_DRIVER=oss 时生效）
+      OSS_ENDPOINT: "${OSS_ENDPOINT:-}"
+      OSS_BUCKET: "${OSS_BUCKET:-}"
+      OSS_ACCESS_KEY_ID: "${OSS_ACCESS_KEY_ID:-}"
+      OSS_ACCESS_KEY_SECRET: "${OSS_ACCESS_KEY_SECRET:-}"
+      OSS_BASE_URL: "${OSS_BASE_URL:-}"
+      # 管理接口密钥（为空则管理接口返回 403 默认拒绝）
+      ADMIN_API_KEY: "${ADMIN_API_KEY}"
+      # CORS 白名单（英文逗号分隔；同源 Nginx 反代时可留空）
+      CORS_ALLOWED_ORIGINS: "${CORS_ALLOWED_ORIGINS:-}"
+    volumes:
+      - backend_logs:/app/storage/logs
+      # 本地图片存储（未接入 OSS 时使用），由 Nginx 反代 /imgs/ 到后端读取
+      - backend_imgs:/app/storage/imgs
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - lifemall-net
+
+  nginx:
+    build:
+      context: ../../frontend
+      # Dockerfile = 服务器上 pnpm 构建；Dockerfile.runtime = 使用本地已构建的 dist（deploy.sh 自动选择）
+      dockerfile: ${FRONTEND_DOCKERFILE:-Dockerfile}
+    image: lifemall-frontend:prod
+    container_name: lifemall-nginx
+    restart: always
+    ports:
+      - "80:80"
+      # 配置 HTTPS 后放开：
+      # - "443:443"
+    volumes:
+      - ./nginx.prod.conf:/etc/nginx/nginx.conf:ro
+      # HTTPS 证书挂载示例：
+      # - ./certs:/etc/nginx/certs:ro
+    depends_on:
+      - backend
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1/healthz || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    networks:
+      - lifemall-net
+
+networks:
+  lifemall-net:
+    driver: bridge
+
+volumes:
+  mysql_data:
+  redis_data:
+  rabbitmq_data:
+  backend_logs:
+  backend_imgs:

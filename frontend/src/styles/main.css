@@ -1,0 +1,157 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/*
+ * Element Plus 主题色覆写。
+ * 使用 html:root 提升优先级，避免按需加载的 EP 样式在运行时覆盖自定义品牌色。
+ */
+html:root {
+  --el-color-primary: #ff6633;
+  --el-color-primary-light-3: #ff8a63;
+  --el-color-primary-light-5: #ffab8f;
+  --el-color-primary-light-7: #ffcdbb;
+  --el-color-primary-light-8: #ffded2;
+  --el-color-primary-light-9: #fff3ee;
+  --el-color-primary-dark-2: #e85525;
+
+  --el-border-radius-base: 8px;
+  --el-font-size-base: 14px;
+  --el-text-color-primary: #1f2329;
+  --el-text-color-regular: #646a73;
+  --el-text-color-secondary: #8f959e;
+  --el-border-color: #efefef;
+  --el-border-color-light: #f2f2f2;
+  --el-fill-color-light: #f7f8fa;
+  --el-box-shadow-light: 0 8px 24px rgba(0, 0, 0, 0.06);
+}
+
+@layer base {
+  html,
+  body,
+  #app {
+    min-height: 100%;
+  }
+
+  body {
+    @apply bg-canvas font-sans text-ink antialiased;
+    margin: 0;
+  }
+
+  a {
+    color: inherit;
+    text-decoration: none;
+  }
+
+  img {
+    -webkit-user-drag: none;
+  }
+
+  ::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    background: rgba(31, 35, 41, 0.18);
+    border-radius: 999px;
+  }
+
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+}
+
+@layer components {
+  /* 版心容器：max-width 1280px + 左右 24px 内边距 */
+  .lm-page {
+    @apply mx-auto w-full max-w-page px-6;
+    max-width: var(--lm-page-max-width);
+  }
+
+  /* 标准卡片 */
+  .lm-card {
+    @apply rounded-card border border-line bg-white;
+  }
+
+  .lm-card-hover {
+    @apply transition-all duration-200 hover:-translate-y-0.5 hover:shadow-card;
+  }
+
+  .lm-ellipsis {
+    @apply overflow-hidden text-ellipsis whitespace-nowrap;
+  }
+
+  .lm-clamp-2 {
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+
+  .lm-clamp-3 {
+    display: -webkit-box;
+    -webkit-line-clamp: 3;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+
+  /* 分区标题 */
+  .lm-section-title {
+    @apply text-[18px] font-semibold text-ink;
+  }
+
+  /* 正文安全换行渲染（配合 formatBlogContent 纯文本插值，禁止 v-html） */
+  .lm-pre-wrap {
+    @apply whitespace-pre-wrap break-words;
+  }
+
+  /* 品牌按钮（与 Element Plus 按钮共存） */
+  .lm-btn-brand {
+    @apply inline-flex cursor-pointer items-center justify-center gap-1 rounded-control bg-brand px-4 py-2 text-sm font-medium text-white transition-colors;
+  }
+
+  .lm-btn-brand:hover {
+    background-color: var(--lm-brand-hover);
+  }
+
+  .lm-divider {
+    @apply h-px w-full bg-line;
+  }
+}
+
+/* ===== Element Plus 细节微调 ===== */
+.el-button {
+  font-weight: 500;
+}
+
+.el-card {
+  border-radius: var(--lm-radius-card);
+}
+
+.el-message {
+  z-index: 4000 !important;
+}
+
+.el-image-viewer__wrapper {
+  z-index: 5000 !important;
+}
+
+.el-tabs__item.is-active {
+  font-weight: 600;
+}
+
+.el-skeleton__item {
+  border-radius: 8px;
+}
+
+/* 页面切换过渡 */
+.fade-enter-active,
+.fade-leave-active {
+  transition: opacity 0.16s ease;
+}
+
+.fade-enter-from,
+.fade-leave-to {
+  opacity: 0;
+}

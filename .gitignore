@@ -1,0 +1,55 @@
+# 本地编辑器、助手工作记录（可能包含个人资料和部署信息）
+.idea/
+.vscode/
+.workbuddy/
+.codex/
+.DS_Store
+Thumbs.db
+
+# 真实环境配置；显式保留脱敏模板和现有前端公共配置
+.env
+.env.*
+!.env.example
+!.env.*.example
+!/frontend/.env.development
+!/frontend/.env.production
+/config/*.local.yml
+/config/*.local.yaml
+
+# 凭证、私钥与本地登录令牌
+*.pem
+*.key
+*.p12
+*.pfx
+id_rsa
+id_ed25519
+tokens.txt
+cookies.txt
+cookies*.txt
+
+# 运行日志、上传资源与容器数据
+/storage/
+*.log
+/deploy/docker-compose/conf/
+/deploy/docker-compose/data/
+
+# Go 编译产物、部署包
+/bin/
+/server
+/server.exe
+*.exe
+*.test
+/deploy/artifacts/
+/deploy/lifemall-deploy.tar.gz
+
+# 简历、照片、研究页面与临时生成物
+/output/
+/tmp/
+*.docx
+
+# Vue 前端依赖与构建产物
+/frontend/node_modules/
+/frontend/dist/
+/frontend/dist-ssr/
+/frontend/src/auto-imports.d.ts
+/frontend/src/components.d.ts
