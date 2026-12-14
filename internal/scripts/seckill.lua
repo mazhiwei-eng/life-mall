@@ -1,16 +1,19 @@
--- 秒杀原子闸门脚本（KEYS 显式传参，配合 Hash Tag 兼容 Redis Cluster）
--- KEYS[1]: seckill:stock:{voucherId}
--- KEYS[2]: seckill:order:{voucherId}
--- ARGV[1]: userId
--- 返回值: 0 成功预扣 | 1 库存不足 | 2 重复下单（一人一单）
+-- 1. 参数列表
+local voucherId = ARGV[1]
+local userId = ARGV[2]
 
-local stock = tonumber(redis.call('GET', KEYS[1]))
+-- 2. 数据 key
+local stockKey = 'seckill:stock:' .. voucherId
+local orderKey = 'seckill:order:' .. voucherId
+
+-- 3. 脚本业务（原子扣减库存并校验一人一单，消息投递交由本地事务 Outbox + RabbitMQ）
+local stock = tonumber(redis.call('get', stockKey))
 if (not stock or stock <= 0) then
     return 1
 end
-if redis.call('SISMEMBER', KEYS[2], ARGV[1]) == 1 then
+if redis.call('sismember', orderKey, userId) == 1 then
     return 2
 end
-redis.call('DECR', KEYS[1])
-redis.call('SADD', KEYS[2], ARGV[1])
+redis.call('decr', stockKey)
+redis.call('sadd', orderKey, userId)
 return 0

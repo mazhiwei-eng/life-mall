@@ -1,0 +1,20 @@
+# ============================================================
+# GitHub 语言统计口径（Linguist）
+# 目的：让语言占比反映真实业务代码，排除数据库导出、代码生成物与文档
+# 说明：internal/scripts/*.lua 是秒杀手写脚本，属于核心业务代码，不计入排除范围
+# ============================================================
+
+# 数据库导出脚本（Navicat 导出的种子数据，非业务代码）
+deploy/docker-compose/life_mall.sql  linguist-vendored
+
+# Swagger 自动生成的代码与规格文件
+docs/docs.go       linguist-generated
+docs/swagger.json  linguist-generated
+docs/swagger.yaml  linguist-generated
+
+# JMeter 压测计划（GUI 导出的 XML）
+scripts/*.jmx      linguist-generated
+
+# 文档不计入语言统计
+docs/**            linguist-documentation
+*.md               linguist-documentation

@@ -49,35 +49,17 @@ func NewDB(conf *viper.Viper, l *log.Logger) *gorm.DB {
 	if err != nil {
 		panic(err)
 	}
-	// 自动迁移扩展真值表及 tb_blog.collected 字段
+	// 自动迁移扩展真值表、预留单表、Outbox 表及 tb_blog.collected 字段
 	if err := db.AutoMigrate(
 		&model.Blog{},
 		&model.BlogLike{},
 		&model.BlogCollect{},
+		&model.SeckillReservation{},
+		&model.OutboxMessage{},
 	); err != nil {
 		panic(err)
 	}
-	ensureVoucherOrderUniqueIndex(db, l)
 	return db
-}
-
-// ensureVoucherOrderUniqueIndex 幂等为 tb_voucher_order 补齐 (user_id, voucher_id) 唯一索引，
-// 作为秒杀消费端一人一单与防重复消费的 MySQL 物理底线。
-func ensureVoucherOrderUniqueIndex(db *gorm.DB, l *log.Logger) {
-	var count int64
-	err := db.Raw(`
-		SELECT COUNT(1)
-		FROM information_schema.STATISTICS
-		WHERE TABLE_SCHEMA = DATABASE()
-		  AND TABLE_NAME = ?
-		  AND INDEX_NAME = 'uk_order_user_voucher'
-	`, model.TableNameVoucherOrder).Scan(&count).Error
-	if err != nil || count > 0 {
-		return
-	}
-	if alterErr := db.Exec("ALTER TABLE `tb_voucher_order` ADD UNIQUE INDEX `uk_order_user_voucher` (`user_id`, `voucher_id`)").Error; alterErr != nil && l != nil {
-		l.Sugar().Warnf("ensure uk_order_user_voucher failed: %v", alterErr)
-	}
 }
 
 func NewQuery(db *gorm.DB) *query.Query {

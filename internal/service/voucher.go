@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"fmt"
 	"github.com/jinzhu/copier"
 	v1 "life-mall/api/v1"
 	"life-mall/internal/base/constants"
@@ -45,8 +46,8 @@ func (s *voucherService) AddSeckillVoucher(ctx context.Context, voucher *model.V
 	if err != nil {
 		return err
 	}
-	// 保存秒杀库存到 redis 中（带 Hash Tag 同槽）
-	key := constants.SeckillStockKey(voucher.ID)
+	// 保存秒杀库存到 redis 中
+	key := fmt.Sprintf("%s%d", constants.RedisSeckillStockKey, voucher.ID)
 	return s.rdb.Set(ctx, key, voucher.Stock, 0).Err()
 }
 
@@ -72,7 +73,7 @@ func (s *voucherService) QueryVoucherOfShop(ctx context.Context, req *v1.QueryVo
 				if sv.EndTime != nil {
 					v.EndTime = *sv.EndTime
 				}
-				stockKey := constants.SeckillStockKey(v.ID)
+				stockKey := fmt.Sprintf("%s%d", constants.RedisSeckillStockKey, v.ID)
 				_ = s.rdb.SetNX(ctx, stockKey, v.Stock, 0).Err()
 			}
 		}
