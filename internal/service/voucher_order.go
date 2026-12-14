@@ -5,62 +5,97 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/go-redsync/redsync/v4"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	mysqlDriver "github.com/go-sql-driver/mysql"
 	"github.com/redis/go-redis/v9"
-	"life-mall/api/v1"
+	"go.uber.org/zap"
+	"golang.org/x/sync/singleflight"
+	"gorm.io/gorm"
+
+	v1 "life-mall/api/v1"
 	"life-mall/internal/base/constants"
 	"life-mall/internal/base/mq"
 	"life-mall/internal/base/redis_worker"
 	"life-mall/internal/base/user_holder"
 	"life-mall/internal/model"
 	"life-mall/pkg/scheduler"
-	"go.uber.org/zap"
-	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
-	"math"
-	"strconv"
-	"time"
 )
 
 const (
-	initGateLeaseDuration = 30 * time.Second
-	reservedLeaseDuration = 5 * time.Minute
+	seckillMetaCacheTTL   = 30 * time.Second
+	seckillPendingViewTTL = 2 * time.Minute
 )
 
 var (
+	errDuplicateSeckillOrder = errors.New("duplicate seckill voucher order")
+	errDBStockExhausted      = errors.New("seckill voucher stock exhausted in db")
+
+	// seckillGateScript 秒杀原子闸门脚本（KEYS 显式传参，配合 Hash Tag 兼容 Redis Cluster）。
+	// KEYS[1]: seckill:stock:{voucherId}
+	// KEYS[2]: seckill:order:{voucherId}
+	// ARGV[1]: userId
+	// 返回值: 0 成功预扣 | 1 库存不足 | 2 重复下单（一人一单）
 	seckillGateScript = redis.NewScript(`
-local voucherId = ARGV[1]
-local userId = ARGV[2]
-local stockKey = 'seckill:stock:' .. voucherId
-local orderKey = 'seckill:order:' .. voucherId
-local stock = tonumber(redis.call('get', stockKey))
+local stock = tonumber(redis.call('GET', KEYS[1]))
 if (not stock or stock <= 0) then
     return 1
 end
-if redis.call('sismember', orderKey, userId) == 1 then
+if redis.call('SISMEMBER', KEYS[2], ARGV[1]) == 1 then
     return 2
 end
-redis.call('decr', stockKey)
-redis.call('sadd', orderKey, userId)
+redis.call('DECR', KEYS[1])
+redis.call('SADD', KEYS[2], ARGV[1])
 return 0
 `)
 
+	// seckillRollbackScript 天然幂等的秒杀补偿回滚脚本：仅当用户在已购集合中时移除资格并回补库存。
+	// KEYS[1]: seckill:stock:{voucherId}
+	// KEYS[2]: seckill:order:{voucherId}
+	// ARGV[1]: userId
 	seckillRollbackScript = redis.NewScript(`
-local stockKey = 'seckill:stock:' .. ARGV[1]
-local orderKey = 'seckill:order:' .. ARGV[1]
-if redis.call('sismember', orderKey, ARGV[2]) == 1 then
-    redis.call('srem', orderKey, ARGV[2])
-    redis.call('incr', stockKey)
+if redis.call('SISMEMBER', KEYS[2], ARGV[1]) == 1 then
+    redis.call('SREM', KEYS[2], ARGV[1])
+    redis.call('INCR', KEYS[1])
     return 1
 end
 return 0
 `)
+
+	// seckillExhaustedCleanupScript 当 MySQL 兜底扣库存发现已真正售罄时，移除该用户占位并将 Redis 库存校准归 0（绝不 INCR 防止死循环）。
+	// KEYS[1]: seckill:stock:{voucherId}
+	// KEYS[2]: seckill:order:{voucherId}
+	// ARGV[1]: userId
+	seckillExhaustedCleanupScript = redis.NewScript(`
+redis.call('SREM', KEYS[2], ARGV[1])
+redis.call('SET', KEYS[1], 0)
+return 1
+`)
 )
+
+type seckillMQPublisher interface {
+	PublishWithConfirm(ctx context.Context, exchange, routingKey, messageID string, body []byte) error
+}
 
 type seckillOrderMessage struct {
 	OrderID   int64  `json:"orderId"`
 	UserID    uint64 `json:"userId"`
 	VoucherID uint64 `json:"voucherId"`
+}
+
+type pendingOrderRecord struct {
+	OrderID    int64     `json:"orderId"`
+	VoucherID  uint64    `json:"voucherId"`
+	CreateTime time.Time `json:"createTime"`
+}
+
+type seckillMetaEntry struct {
+	beginTime *time.Time
+	endTime   *time.Time
+	expireAt  time.Time
 }
 
 type VoucherOrderService interface {
@@ -70,120 +105,105 @@ type VoucherOrderService interface {
 
 type voucherOrderService struct {
 	*Service
-	redisWorker  redis_worker.RedisWorker
-	mqClient     *mq.RabbitMQ
-	outboxNotify chan struct{}
+	redisWorker redis_worker.RedisWorker
+	publisher   seckillMQPublisher
+	metaCache   sync.Map // map[uint64]seckillMetaEntry
+	metaGroup   singleflight.Group
 }
 
 func NewVoucherOrderService(
 	service *Service,
 	redisWorker redis_worker.RedisWorker,
 	mqClient *mq.RabbitMQ,
-	sched *scheduler.Scheduler,
+	_ *scheduler.Scheduler,
 ) VoucherOrderService {
 	srv := &voucherOrderService{
-		Service:      service,
-		redisWorker:  redisWorker,
-		mqClient:     mqClient,
-		outboxNotify: make(chan struct{}, 1),
+		Service:     service,
+		redisWorker: redisWorker,
 	}
-
 	if mqClient != nil {
+		srv.publisher = mqClient
 		mqClient.Subscribe(constants.SeckillQueueName, srv.handleOrderMessage)
-	}
-	if sched != nil {
-		// Outbox 投递轮询兜底任务
-		sched.Register("seckill-outbox-relay", 2*time.Second, true, srv.RelayPendingOutbox)
-		// 预留单租约超时回收与 Redis 资格/库存补偿任务
-		sched.Register("seckill-reservation-reaper", 10*time.Second, true, srv.ReclaimExpiredReservations)
-		// 监听实时信号加速 Outbox 投递
-		sched.Register("seckill-outbox-fast-signal", 500*time.Millisecond, false, func(ctx context.Context) error {
-			select {
-			case <-srv.outboxNotify:
-				return srv.RelayPendingOutbox(ctx)
-			default:
-				return nil
-			}
-		})
 	}
 	return srv
 }
 
-// acquireReservation writes or re-activates the DB reservation credential BEFORE running the Redis Lua gate.
-func (s *voucherOrderService) acquireReservation(ctx context.Context, orderID int64, userID, voucherID uint64) error {
+// getSeckillMeta 通过进程内短 TTL 缓存 + singleflight 获取秒杀活动时间窗口，避免同步链路高频查库。
+func (s *voucherOrderService) getSeckillMeta(ctx context.Context, voucherID uint64) (*seckillMetaEntry, error) {
 	now := time.Now()
-	expireAt := now.Add(initGateLeaseDuration)
-
-	var existing model.SeckillReservation
-	err := s.db.WithContext(ctx).
-		Where("user_id = ? AND voucher_id = ?", userID, voucherID).
-		First(&existing).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		res := model.SeckillReservation{
-			ID:        orderID,
-			UserID:    userID,
-			VoucherID: voucherID,
-			Status:    model.ReservationStatusInit,
-			ExpireAt:  expireAt,
+	if raw, ok := s.metaCache.Load(voucherID); ok {
+		entry := raw.(seckillMetaEntry)
+		if entry.expireAt.After(now) {
+			return &entry, nil
 		}
-		if createErr := s.db.WithContext(ctx).Create(&res).Error; createErr != nil {
-			return v1.ErrNotAllowDoubleBuy
-		}
-		return nil
 	}
+
+	val, err, _ := s.metaGroup.Do(strconv.FormatUint(voucherID, 10), func() (any, error) {
+		sv, dbErr := s.query.SeckillVoucher.Where(s.query.SeckillVoucher.VoucherID.Eq(voucherID)).First()
+		if dbErr != nil {
+			if errors.Is(dbErr, gorm.ErrRecordNotFound) {
+				return nil, v1.ErrInsufficientStock
+			}
+			return nil, dbErr
+		}
+		// 首次加载元数据时顺带 SetNX 兜底预热 Redis 库存，避免未浏览商铺页直接秒杀时无库存 Key
+		_ = s.rdb.SetNX(ctx, constants.SeckillStockKey(voucherID), sv.Stock, 0).Err()
+
+		entry := seckillMetaEntry{
+			beginTime: sv.BeginTime,
+			endTime:   sv.EndTime,
+			expireAt:  time.Now().Add(seckillMetaCacheTTL),
+		}
+		s.metaCache.Store(voucherID, entry)
+		return &entry, nil
+	})
 	if err != nil {
-		return err
+		return nil, err
 	}
-
-	switch existing.Status {
-	case model.ReservationStatusConfirmed, model.ReservationStatusReserved:
-		return v1.ErrAlreadySeckill
-	case model.ReservationStatusInit:
-		if existing.ExpireAt.After(now) {
-			return v1.ErrNotAllowDoubleBuy
-		}
-	}
-
-	// Re-activate only if currently FAILED, EXPIRED, or stale INIT
-	tx := s.db.WithContext(ctx).Model(&model.SeckillReservation{}).
-		Where("user_id = ? AND voucher_id = ? AND status = ?", userID, voucherID, existing.Status).
-		Updates(map[string]any{
-			"id":          orderID,
-			"status":      model.ReservationStatusInit,
-			"expire_at":   expireAt,
-			"update_time": now,
-		})
-	if tx.Error != nil {
-		return tx.Error
-	}
-	if tx.RowsAffected == 0 {
-		return v1.ErrNotAllowDoubleBuy
-	}
-	// If we took over an expired INIT row whose prior Redis Lua gate might have succeeded,
-	// idempotently roll back any leftover Redis qualification before Stage 2 runs.
-	if existing.Status == model.ReservationStatusInit {
-		s.rollbackRedisQualification(ctx, voucherID, userID)
-	}
-	return nil
-}
-
-func (s *voucherOrderService) markReservationFailed(ctx context.Context, orderID int64, userID, voucherID uint64) {
-	_ = s.db.WithContext(ctx).Model(&model.SeckillReservation{}).
-		Where("id = ? AND user_id = ? AND voucher_id = ? AND status = ?", orderID, userID, voucherID, model.ReservationStatusInit).
-		Update("status", model.ReservationStatusFailed).Error
+	return val.(*seckillMetaEntry), nil
 }
 
 func (s *voucherOrderService) rollbackRedisQualification(ctx context.Context, voucherID, userID uint64) {
 	_, _ = seckillRollbackScript.Run(
 		ctx,
 		s.rdb,
-		[]string{},
-		strconv.FormatUint(voucherID, 10),
+		[]string{constants.SeckillStockKey(voucherID), constants.SeckillOrderKey(voucherID)},
 		strconv.FormatUint(userID, 10),
 	).Result()
 }
 
-// SeckillVoucher executes the 3-stage flow: 1) DB Reservation -> 2) Redis Lua Gate -> 3) Local Tx (RESERVED + Outbox) -> RabbitMQ.
+func (s *voucherOrderService) cleanupRedisOnStockExhausted(ctx context.Context, voucherID, userID uint64) {
+	_, _ = seckillExhaustedCleanupScript.Run(
+		ctx,
+		s.rdb,
+		[]string{constants.SeckillStockKey(voucherID), constants.SeckillOrderKey(voucherID)},
+		strconv.FormatUint(userID, 10),
+	).Result()
+}
+
+func (s *voucherOrderService) savePendingOrderView(ctx context.Context, userID, voucherID uint64, orderID int64) {
+	key := constants.RedisSeckillPendingKey + strconv.FormatUint(userID, 10)
+	b, err := json.Marshal(pendingOrderRecord{
+		OrderID:    orderID,
+		VoucherID:  voucherID,
+		CreateTime: time.Now(),
+	})
+	if err != nil {
+		return
+	}
+	pipe := s.rdb.Pipeline()
+	pipe.HSet(ctx, key, strconv.FormatInt(orderID, 10), string(b))
+	pipe.Expire(ctx, key, seckillPendingViewTTL)
+	_, _ = pipe.Exec(ctx)
+}
+
+func (s *voucherOrderService) clearPendingOrderView(ctx context.Context, userID uint64, orderID int64) {
+	key := constants.RedisSeckillPendingKey + strconv.FormatUint(userID, 10)
+	_ = s.rdb.HDel(ctx, key, strconv.FormatInt(orderID, 10)).Err()
+}
+
+// SeckillVoucher 执行高并发异步秒杀主流程（同步链路 0 DB 写）：
+// 1. 本地缓存校验秒杀时间窗口 -> 2. Redis Lua 原子预扣库存与一人一单 -> 3. RabbitMQ(Confirm) 异步投递（失败立即幂等回滚）。
 func (s *voucherOrderService) SeckillVoucher(ctx context.Context, req *v1.SeckillVoucherReq) (int64, error) {
 	user := user_holder.GetUser(ctx)
 	if user == nil || user.ID == nil {
@@ -192,104 +212,141 @@ func (s *voucherOrderService) SeckillVoucher(ctx context.Context, req *v1.Seckil
 	userID := *user.ID
 	voucherID := req.VoucherID
 
-	// 校验秒杀券是否存在及秒杀时间窗口
-	seckillVoucher, err := s.query.SeckillVoucher.Where(s.query.SeckillVoucher.VoucherID.Eq(voucherID)).First()
+	// 1. 校验秒杀券是否存在及秒杀时间窗口（短 TTL 本地缓存 + singleflight）
+	meta, err := s.getSeckillMeta(ctx, voucherID)
 	if err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return 0, v1.ErrInsufficientStock
-		}
 		return 0, err
 	}
 	now := time.Now()
-	if seckillVoucher.BeginTime != nil && seckillVoucher.BeginTime.After(now) {
+	if meta.beginTime != nil && meta.beginTime.After(now) {
 		return 0, v1.ErrSeckillNotStart
 	}
-	if seckillVoucher.EndTime != nil && seckillVoucher.EndTime.Before(now) {
+	if meta.endTime != nil && meta.endTime.Before(now) {
 		return 0, v1.ErrSeckillIsEnd
 	}
 
-	orderID, err := s.redisWorker.NextId(ctx, "order")
-	if err != nil {
-		return 0, err
-	}
-
-	// 阶段 1：优先写入 DB 预留单（保证后续 Lua 预扣成功必有持久化补偿凭证）
-	if err := s.acquireReservation(ctx, orderID, userID, voucherID); err != nil {
-		return 0, err
-	}
-
-	// 阶段 2：执行 Redis Lua 原子闸门（校验库存与一人一单并原子预扣）
+	// 2. 执行 Redis Lua 原子闸门（校验库存与一人一单并原子预扣）
 	luaRes, err := seckillGateScript.Run(
 		ctx,
 		s.rdb,
-		[]string{},
-		strconv.FormatUint(voucherID, 10),
+		[]string{constants.SeckillStockKey(voucherID), constants.SeckillOrderKey(voucherID)},
 		strconv.FormatUint(userID, 10),
 	).Int64()
 	if err != nil {
-		// 若网络超时导致状态未知，保留 INIT 预留单交由租约回收任务安全幂等对账回滚
 		return 0, err
 	}
-	if luaRes != 0 {
-		s.markReservationFailed(ctx, orderID, userID, voucherID)
-		if luaRes == 1 {
-			return 0, v1.ErrInsufficientStock
-		}
+	if luaRes == 1 {
+		return 0, v1.ErrInsufficientStock
+	}
+	if luaRes == 2 {
 		return 0, v1.ErrNotAllowDoubleBuy
 	}
 
-	// 阶段 3：本地事务联动更新预留单租约状态为 RESERVED 并写入 Outbox 本地消息表
-	payloadBytes, _ := json.Marshal(seckillOrderMessage{
+	// 3. 生成全局唯一订单 ID（失败则立刻幂等回滚 Redis 资格与库存）
+	orderID, err := s.redisWorker.NextId(ctx, "order")
+	if err != nil {
+		s.rollbackRedisQualification(context.Background(), voucherID, userID)
+		return 0, err
+	}
+
+	// 4. 通过 RabbitMQ（持久化 + Publisher Confirm）异步投递落单消息；投递失败立刻幂等回滚补偿
+	if s.publisher == nil {
+		s.rollbackRedisQualification(context.Background(), voucherID, userID)
+		return 0, errors.New("seckill mq publisher is not initialized")
+	}
+	payloadBytes, err := json.Marshal(seckillOrderMessage{
 		OrderID:   orderID,
 		UserID:    userID,
 		VoucherID: voucherID,
 	})
-	bizKey := fmt.Sprintf("seckill:order:%d", orderID)
-	leaseExpire := time.Now().Add(reservedLeaseDuration)
-
-	txErr := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		upd := tx.Model(&model.SeckillReservation{}).
-			Where("id = ? AND user_id = ? AND voucher_id = ? AND status = ?", orderID, userID, voucherID, model.ReservationStatusInit).
-			Updates(map[string]any{
-				"status":    model.ReservationStatusReserved,
-				"expire_at": leaseExpire,
-			})
-		if upd.Error != nil {
-			return upd.Error
-		}
-		if upd.RowsAffected == 0 {
-			return errors.New("reservation state changed unexpectedly")
-		}
-
-		outbox := model.OutboxMessage{
-			BizKey:      bizKey,
-			Exchange:    constants.SeckillExchangeName,
-			RoutingKey:  constants.SeckillRoutingKey,
-			Payload:     string(payloadBytes),
-			Status:      model.OutboxStatusPending,
-			RetryCount:  0,
-			NextRetryAt: time.Now(),
-		}
-		return tx.Create(&outbox).Error
-	})
-	if txErr != nil {
-		// 本地事务失败立即执行快速通道补偿（即使此刻进程崩溃，阶段 1 的 INIT 预留单也会由定时回收任务兜底回补）
+	if err != nil {
 		s.rollbackRedisQualification(context.Background(), voucherID, userID)
-		s.markReservationFailed(context.Background(), orderID, userID, voucherID)
-		return 0, txErr
+		return 0, err
+	}
+	bizKey := fmt.Sprintf("seckill:order:%d", orderID)
+	if pubErr := s.publisher.PublishWithConfirm(ctx, constants.SeckillExchangeName, constants.SeckillRoutingKey, bizKey, payloadBytes); pubErr != nil {
+		s.rollbackRedisQualification(context.Background(), voucherID, userID)
+		return 0, pubErr
 	}
 
-	select {
-	case s.outboxNotify <- struct{}{}:
-	default:
-	}
+	// 记录短 TTL 待出单视图，确保用户秒杀成功后在「我的订单」立刻看到「排队出单中」
+	s.savePendingOrderView(ctx, userID, voucherID, orderID)
 
 	return orderID, nil
 }
 
+// handleOrderMessage 消费 RabbitMQ 订单消息（配合手动 Ack），依靠 MySQL 唯一索引与 stock > 0 乐观锁实现幂等建单与超卖兜底。
+func (s *voucherOrderService) handleOrderMessage(ctx context.Context, body []byte) error {
+	var payload seckillOrderMessage
+	if err := json.Unmarshal(body, &payload); err != nil {
+		if s.logger != nil {
+			s.logger.Error("invalid seckill mq payload", zap.Error(err))
+		}
+		return nil // 脏消息不再重入队
+	}
+
+	txErr := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		// 1. 先写入订单表：依托 (user_id, voucher_id) 物理唯一索引实现一人一单与重复消费幂等拦截
+		order := model.VoucherOrder{
+			ID:        payload.OrderID,
+			UserID:    payload.UserID,
+			VoucherID: payload.VoucherID,
+		}
+		if err := tx.Create(&order).Error; err != nil {
+			if isDuplicateKeyErr(err) {
+				return errDuplicateSeckillOrder
+			}
+			return err
+		}
+
+		// 2. 条件乐观锁扣减 MySQL 秒杀库存，作为绝不超卖的最终底线
+		upd := tx.Model(&model.SeckillVoucher{}).
+			Where("voucher_id = ? AND stock > 0", payload.VoucherID).
+			Update("stock", gorm.Expr("stock - 1"))
+		if upd.Error != nil {
+			return upd.Error
+		}
+		if upd.RowsAffected == 0 {
+			// 返回错误自动回滚上面刚插入的订单，事务外清理用户 Redis 占位并校准库存归 0
+			return errDBStockExhausted
+		}
+		return nil
+	})
+
+	switch {
+	case txErr == nil:
+		s.clearPendingOrderView(context.Background(), payload.UserID, payload.OrderID)
+		return nil
+	case errors.Is(txErr, errDuplicateSeckillOrder):
+		s.clearPendingOrderView(context.Background(), payload.UserID, payload.OrderID)
+		return nil
+	case errors.Is(txErr, errDBStockExhausted):
+		s.clearPendingOrderView(context.Background(), payload.UserID, payload.OrderID)
+		s.cleanupRedisOnStockExhausted(context.Background(), payload.VoucherID, payload.UserID)
+		return nil
+	default:
+		// 临时数据库异常返回 error，由 RabbitMQ 手动 Nack 重新入队重试
+		return txErr
+	}
+}
+
+func isDuplicateKeyErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, gorm.ErrDuplicatedKey) {
+		return true
+	}
+	var mysqlErr *mysqlDriver.MySQLError
+	if errors.As(err, &mysqlErr) && mysqlErr.Number == 1062 {
+		return true
+	}
+	msg := err.Error()
+	return strings.Contains(msg, "Duplicate entry") || strings.Contains(msg, "UNIQUE constraint failed")
+}
+
 // QueryMyOrders 查询当前用户的优惠券订单列表（按时间倒序，每页 constants.MaxPageSize 条）。
-// 同时合并「已通过 Redis Lua 闸门、但仍处于 RabbitMQ 异步出单中」的 RESERVED 预留单，
-// 使用户在秒杀成功后能立刻在「我的订单」看到「排队出单中」记录。
+// 同时合并 Redis 中处于「RabbitMQ 异步出单中」的待落库订单视图，保证下单后立即可见。
 func (s *voucherOrderService) QueryMyOrders(ctx context.Context, current int) ([]*v1.MyVoucherOrderItem, error) {
 	user := user_holder.GetUser(ctx)
 	if user == nil || user.ID == nil {
@@ -309,29 +366,32 @@ func (s *voucherOrderService) QueryMyOrders(ctx context.Context, current int) ([
 		return nil, err
 	}
 
-	// 异步出单中的预留单：状态 RESERVED 且尚未落入 tb_voucher_order
-	var reservedList []model.SeckillReservation
-	if err := s.db.WithContext(ctx).
-		Where("user_id = ? AND status = ?", userID, model.ReservationStatusReserved).
-		Order("create_time DESC, id DESC").
-		Limit(constants.MaxPageSize).
-		Find(&reservedList).Error; err != nil {
-		return nil, err
-	}
-
 	orderIDSet := make(map[int64]struct{}, len(orders))
-	voucherIDs := make([]uint64, 0, len(orders)+len(reservedList))
+	voucherIDs := make([]uint64, 0, len(orders)+4)
 	for _, order := range orders {
 		orderIDSet[order.ID] = struct{}{}
 		voucherIDs = append(voucherIDs, order.VoucherID)
 	}
-	pendingList := make([]model.SeckillReservation, 0, len(reservedList))
-	for _, res := range reservedList {
-		if _, exists := orderIDSet[res.ID]; exists {
-			continue // 已落单，避免重复展示
+
+	// 读取尚未落库的异步排队中订单视图（仅第 1 页置顶展示）
+	var pendingList []pendingOrderRecord
+	if current == 1 && s.rdb != nil {
+		pendingKey := constants.RedisSeckillPendingKey + strconv.FormatUint(userID, 10)
+		if rawMap, hErr := s.rdb.HGetAll(ctx, pendingKey).Result(); hErr == nil {
+			for _, rawVal := range rawMap {
+				var rec pendingOrderRecord
+				if uErr := json.Unmarshal([]byte(rawVal), &rec); uErr != nil {
+					continue
+				}
+				if _, exists := orderIDSet[rec.OrderID]; exists {
+					// 已落库则顺手清理缓存视图，避免重复展示
+					s.clearPendingOrderView(ctx, userID, rec.OrderID)
+					continue
+				}
+				pendingList = append(pendingList, rec)
+				voucherIDs = append(voucherIDs, rec.VoucherID)
+			}
 		}
-		pendingList = append(pendingList, res)
-		voucherIDs = append(voucherIDs, res.VoucherID)
 	}
 
 	// 批量查询优惠券与商户，避免 N+1 查询
@@ -361,11 +421,11 @@ func (s *voucherOrderService) QueryMyOrders(ctx context.Context, current int) ([
 	}
 
 	items := make([]*v1.MyVoucherOrderItem, 0, len(pendingList)+len(orders))
-	for _, res := range pendingList {
-		createdAt := res.CreateTime
+	for _, rec := range pendingList {
+		createdAt := rec.CreateTime
 		items = append(items, buildMyVoucherOrderItem(
-			strconv.FormatInt(res.ID, 10),
-			res.VoucherID,
+			strconv.FormatInt(rec.OrderID, 10),
+			rec.VoucherID,
 			1,
 			1,
 			true,
@@ -447,182 +507,4 @@ func dedupeUint64(values []uint64) []uint64 {
 		result = append(result, value)
 	}
 	return result
-}
-
-// RelayPendingOutbox polls PENDING outbox messages and publishes them to RabbitMQ with Publisher Confirm.
-func (s *voucherOrderService) RelayPendingOutbox(ctx context.Context) error {
-	if s.mqClient == nil {
-		return nil
-	}
-	now := time.Now()
-	var msgs []model.OutboxMessage
-	if err := s.db.WithContext(ctx).
-		Where("status = ? AND next_retry_at <= ?", model.OutboxStatusPending, now).
-		Order("id ASC").
-		Limit(100).
-		Find(&msgs).Error; err != nil {
-		return err
-	}
-	if len(msgs) == 0 {
-		return nil
-	}
-
-	for _, msg := range msgs {
-		pubErr := s.mqClient.PublishWithConfirm(ctx, msg.Exchange, msg.RoutingKey, msg.BizKey, []byte(msg.Payload))
-		if pubErr != nil {
-			backoffSec := math.Min(60, math.Pow(2, float64(msg.RetryCount+1)))
-			_ = s.db.WithContext(ctx).Model(&model.OutboxMessage{}).
-				Where("id = ? AND status = ?", msg.ID, model.OutboxStatusPending).
-				Updates(map[string]any{
-					"retry_count":   msg.RetryCount + 1,
-					"next_retry_at": time.Now().Add(time.Duration(backoffSec) * time.Second),
-				}).Error
-			continue
-		}
-		_ = s.db.WithContext(ctx).Model(&model.OutboxMessage{}).
-			Where("id = ?", msg.ID).
-			Update("status", model.OutboxStatusSent).Error
-	}
-	return nil
-}
-
-// handleOrderMessage consumes RabbitMQ delivery and creates the final voucher order idempotently.
-func (s *voucherOrderService) handleOrderMessage(ctx context.Context, body []byte) error {
-	var payload seckillOrderMessage
-	if err := json.Unmarshal(body, &payload); err != nil {
-		s.logger.Error("invalid seckill mq payload", zap.Error(err))
-		return nil // permanent malformed message, do not requeue
-	}
-
-	lockName := fmt.Sprintf("lock:order:%d", payload.UserID)
-	lock := s.rs.NewMutex(lockName)
-	if err := lock.TryLock(); err != nil {
-		return err // transient lock contention, requeue
-	}
-	defer func(m *redsync.Mutex) {
-		_, _ = m.Unlock()
-	}(lock)
-
-	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		var res model.SeckillReservation
-		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
-			Where("user_id = ? AND voucher_id = ?", payload.UserID, payload.VoucherID).
-			First(&res).Error
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		// 若消息对应的是已过期重抢前的旧预留单 ID，幂等忽略防止错认新单
-		if res.ID != payload.OrderID {
-			return nil
-		}
-		// 若预留单已被租约回收任务标记为 EXPIRED/FAILED 或已 CONFIRMED，幂等忽略不再落单
-		if res.Status == model.ReservationStatusConfirmed ||
-			res.Status == model.ReservationStatusExpired ||
-			res.Status == model.ReservationStatusFailed {
-			return nil
-		}
-
-		// 一人一单幂等校验
-		var orderCount int64
-		if err := tx.Model(&model.VoucherOrder{}).
-			Where("user_id = ? AND voucher_id = ?", payload.UserID, payload.VoucherID).
-			Count(&orderCount).Error; err != nil {
-			return err
-		}
-		if orderCount > 0 {
-			return tx.Model(&model.SeckillReservation{}).
-				Where("id = ?", res.ID).
-				Update("status", model.ReservationStatusConfirmed).Error
-		}
-
-		// 乐观锁扣减 MySQL 秒杀库存
-		upd := tx.Model(&model.SeckillVoucher{}).
-			Where("voucher_id = ? AND stock > 0", payload.VoucherID).
-			Update("stock", gorm.Expr("stock - 1"))
-		if upd.Error != nil {
-			return upd.Error
-		}
-		if upd.RowsAffected == 0 {
-			_ = tx.Model(&model.SeckillReservation{}).
-				Where("id = ?", res.ID).
-				Update("status", model.ReservationStatusFailed).Error
-			s.rollbackRedisQualification(ctx, payload.VoucherID, payload.UserID)
-			return nil
-		}
-
-		order := model.VoucherOrder{
-			ID:        payload.OrderID,
-			UserID:    payload.UserID,
-			VoucherID: payload.VoucherID,
-		}
-		if err := tx.Create(&order).Error; err != nil {
-			return err
-		}
-
-		return tx.Model(&model.SeckillReservation{}).
-			Where("id = ?", res.ID).
-			Update("status", model.ReservationStatusConfirmed).Error
-	})
-}
-
-// ReclaimExpiredReservations scans expired INIT/RESERVED reservations, marks them EXPIRED, and rolls back Redis stock & user qualification.
-func (s *voucherOrderService) ReclaimExpiredReservations(ctx context.Context) error {
-	now := time.Now()
-	var expiredList []model.SeckillReservation
-	if err := s.db.WithContext(ctx).
-		Where("status IN ? AND expire_at <= ?", []string{model.ReservationStatusInit, model.ReservationStatusReserved}, now).
-		Limit(100).
-		Find(&expiredList).Error; err != nil {
-		return err
-	}
-	if len(expiredList) == 0 {
-		return nil
-	}
-
-	reclaimed := 0
-	for _, item := range expiredList {
-		transitioned := false
-		txErr := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-			var locked model.SeckillReservation
-			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
-				Where("id = ?", item.ID).
-				First(&locked).Error; err != nil {
-				if errors.Is(err, gorm.ErrRecordNotFound) {
-					return nil
-				}
-				return err
-			}
-			if (locked.Status != model.ReservationStatusInit && locked.Status != model.ReservationStatusReserved) ||
-				locked.ExpireAt.After(time.Now()) {
-				return nil
-			}
-			upd := tx.Model(&model.SeckillReservation{}).
-				Where("id = ? AND status = ?", locked.ID, locked.Status).
-				Update("status", model.ReservationStatusExpired)
-			if upd.Error != nil {
-				return upd.Error
-			}
-			if upd.RowsAffected == 0 {
-				return nil
-			}
-			transitioned = true
-			bizKey := fmt.Sprintf("seckill:order:%d", locked.ID)
-			return tx.Model(&model.OutboxMessage{}).
-				Where("biz_key = ? AND status = ?", bizKey, model.OutboxStatusPending).
-				Update("status", model.OutboxStatusFailed).Error
-		})
-		if txErr != nil || !transitioned {
-			continue
-		}
-
-		s.rollbackRedisQualification(ctx, item.VoucherID, item.UserID)
-		reclaimed++
-	}
-	if reclaimed > 0 {
-		s.logger.Info("reclaimed expired seckill reservations", zap.Int("count", reclaimed))
-	}
-	return nil
 }

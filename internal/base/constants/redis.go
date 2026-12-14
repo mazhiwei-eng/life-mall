@@ -1,6 +1,9 @@
 package constants
 
-import "time"
+import (
+	"fmt"
+	"time"
+)
 
 type RedisKey string
 type RedisTTL int
@@ -21,8 +24,9 @@ const (
 
 	RedisLockShopKey = "redis_lock:shop:"
 
-	RedisSeckillStockKey = "seckill:stock:"
-	RedisSeckillOrderKey = "seckill:order:"
+	RedisSeckillStockKey   = "seckill:stock:"
+	RedisSeckillOrderKey   = "seckill:order:"
+	RedisSeckillPendingKey = "seckill:pending:user:"
 
 	RedisBloomShopKey = "bloom:shop"
 	RedisBloomBlogKey = "bloom:blog"
@@ -45,3 +49,13 @@ const (
 
 	RedisUserSignKey = "user:sign:"
 )
+
+// SeckillStockKey 返回带 Hash Tag 的秒杀库存 Key，确保库存与已购集合在 Redis Cluster 模式下落在同一槽位。
+func SeckillStockKey(voucherID uint64) string {
+	return fmt.Sprintf("%s{%d}", RedisSeckillStockKey, voucherID)
+}
+
+// SeckillOrderKey 返回带 Hash Tag 的秒杀一人一单已购集合 Key。
+func SeckillOrderKey(voucherID uint64) string {
+	return fmt.Sprintf("%s{%d}", RedisSeckillOrderKey, voucherID)
+}
