@@ -241,7 +241,7 @@ OSS_BASE_URL=          # 有 CDN 域名时填 https://img.example.com
 ```
 
 4. `docker compose ... up -d backend` 重启后端即可生效；
-5. 历史图片迁移：把 `web/imgs/` 传到 OSS 的 `life-mall/imgs/`，并在 `frontend/.env.production` 设置 `VITE_LEGACY_ASSET_BASE_URL=https://<bucket>.<endpoint>/life-mall` 后重新构建前端。
+5. 历史图片迁移：把 `storage/imgs/` 传到 OSS 的 `life-mall/imgs/`，并在 `frontend/.env.production` 设置 `VITE_LEGACY_ASSET_BASE_URL=https://<bucket>.<endpoint>/life-mall` 后重新构建前端。
 
 ---
 

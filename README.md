@@ -18,7 +18,7 @@
 
 ## 快速启动
 
-1. 启动基础中间件与前端静态服务：
+1. 启动基础中间件（MariaDB / Redis / RabbitMQ）：
 
 ```bash
 cd deploy/docker-compose
@@ -40,14 +40,16 @@ go run ./cmd/server -conf ./config/local.yml
 ```
 
 3. 访问地址：
-- 前端页面：`http://localhost:8080`
+- 前端页面：`cd frontend && pnpm dev` → `http://localhost:5173`
 - Swagger 接口文档：`http://localhost:8081/swagger/index.html`
+
+> 旧版 `web/` 静态前端（Vue 2 多页、Nginx 8080 托管）已移除，前端统一使用 `frontend/`（Vue 3）。历史图片已迁移到 `storage/imgs/`。
 
 > 更多架构原理与源码解析可查阅 [docs/项目深度精讲学习文档.md](docs/项目深度精讲学习文档.md)。
 
 ## Vue 3 桌面端前端（`frontend/`）
 
-`frontend/` 是基于 **Vue 3.5 + Vite 6 + TypeScript + Element Plus + Tailwind CSS + Pinia + Vue Router** 的桌面网页版重构，取代 `web/` 下的旧版 Vue 2 多页应用（`web/` 仅保留历史图片兜底资源）。
+`frontend/` 是基于 **Vue 3.5 + Vite 6 + TypeScript + Element Plus + Tailwind CSS + Pinia + Vue Router** 的桌面网页版重构，取代已删除的旧版 Vue 2 多页应用 `web/`（历史图片与图标已迁移到 `storage/imgs/`）。
 
 ### 本地开发
 
@@ -57,7 +59,7 @@ pnpm install
 pnpm dev          # http://localhost:5173 ，/api 自动代理到 http://127.0.0.1:8081
 ```
 
-后端启动（本地模式，图片走 `web/imgs` 并由 Go 直接托管 `/imgs/**`）：
+后端启动（本地模式，图片走 `storage/imgs` 并由 Go 直接托管 `/imgs/**`）：
 
 ```bash
 go run ./cmd/server -conf ./config/local.yml
@@ -80,10 +82,10 @@ pnpm build        # vite build + vue-tsc --noEmit
 
 ### 图片存储（阿里云 OSS）
 
-- `storage.driver=local`：写入 `storage.local.dir`（默认 `web/imgs`），返回 `/imgs/blogs/...`，适合本地开发
+- `storage.driver=local`：写入 `storage.local.dir`（默认 `storage/imgs`），返回 `/imgs/blogs/...`，适合本地开发
 - `storage.driver=oss`：直传阿里云 OSS，返回 `storage.oss.base_url` / `https://<bucket>.<endpoint>` 拼接的公网 URL
 - 敏感配置全部支持环境变量覆盖：`OSS_ENDPOINT`、`OSS_BUCKET`、`OSS_ACCESS_KEY_ID`、`OSS_ACCESS_KEY_SECRET`、`OSS_BASE_URL`
-- 历史图片迁移：将 `web/imgs/` 同步到 OSS 的 `<prefix>/imgs/`，并在 `frontend/.env.production` 配置
+- 历史图片迁移：将 `storage/imgs/` 同步到 OSS 的 `<prefix>/imgs/`，并在 `frontend/.env.production` 配置
   `VITE_LEGACY_ASSET_BASE_URL=https://<oss-or-cdn-domain>/life-mall`
 
 ### 公网安全加固

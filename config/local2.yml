@@ -33,7 +33,7 @@ data:
 storage:
   driver: local   # local | oss
   local:
-    dir: "./web/imgs"
+    dir: "./storage/imgs"
     url_prefix: "/imgs"
   oss:
     endpoint: "${OSS_ENDPOINT}"

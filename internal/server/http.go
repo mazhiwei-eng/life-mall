@@ -62,7 +62,7 @@ func NewHTTPServer(
 	if conf.GetString("storage.driver") != "oss" {
 		imgsDir := conf.GetString("storage.local.dir")
 		if imgsDir == "" {
-			imgsDir = filepath.Join("web", "imgs")
+			imgsDir = filepath.Join("storage", "imgs")
 		}
 		if absDir, err := filepath.Abs(imgsDir); err == nil {
 			if info, statErr := os.Stat(absDir); statErr == nil && info.IsDir() {

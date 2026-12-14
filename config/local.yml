@@ -31,12 +31,12 @@ data:
   rabbitmq:
     url: "amqp://guest:guest@127.0.0.1:5673/"
 
-# 图片对象存储：本地开发默认走 local（写入 web/imgs，返回 /imgs/... 路径）
+# 图片对象存储：本地开发默认走 local（写入 storage/imgs，返回 /imgs/... 路径）
 # 要联调 OSS 时把 driver 改成 oss 并设置 OSS_* 环境变量
 storage:
   driver: local   # local | oss
   local:
-    dir: "./web/imgs"
+    dir: "./storage/imgs"
     url_prefix: "/imgs"
   oss:
     endpoint: "${OSS_ENDPOINT}"

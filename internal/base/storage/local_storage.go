@@ -13,18 +13,18 @@ import (
 
 // LocalStorage 本地磁盘对象存储实现（未配置 OSS 时的开发兜底）。
 type LocalStorage struct {
-	rootDir   string // 本地图片根目录，例如 web/imgs
+	rootDir   string // 本地图片根目录，例如 storage/imgs
 	urlPrefix string // 对外 URL 前缀，例如 /imgs（不带结尾斜杠）
 }
 
 // NewLocalStorage 构建本地存储，配置项：
 //
-//	storage.local.dir        默认 "web/imgs"
+//	storage.local.dir        默认 "storage/imgs"
 //	storage.local.url_prefix 默认 "/imgs"
 func NewLocalStorage(conf *viper.Viper) (*LocalStorage, error) {
 	rootDir := strings.TrimSpace(conf.GetString("storage.local.dir"))
 	if rootDir == "" {
-		rootDir = filepath.Join("web", "imgs")
+		rootDir = filepath.Join("storage", "imgs")
 	}
 	urlPrefix := strings.TrimSpace(conf.GetString("storage.local.url_prefix"))
 	if urlPrefix == "" {
